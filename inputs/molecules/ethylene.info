@@ -1,0 +1,1 @@
+# C -0.67 0 0; C 0.67 0 0; H -1.232 0.928 0; H -1.232 -0.928 0; H 1.232 0.928 0; H 1.232 -0.928 0 sto-3g orbitals=canonical norb=14 nelec=(8,8) E_RHF_total=-77.0720180884 CI=skipped nuclear=33.266947621116 electronic=True tol=1e-10

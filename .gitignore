@@ -1,0 +1,7 @@
+src/bpmr_gen
+tests/molecular_test
+tests/omega_test
+tests/ddstate_test
+tests/kernel_driver
+inputs/molecules/*.spec
+__pycache__/
