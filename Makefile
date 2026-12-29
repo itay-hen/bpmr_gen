@@ -1,6 +1,6 @@
 CXX ?= c++
 CXXFLAGS ?= -O3 -std=c++17
-HEADERS = src/edd.h src/fermion_bits.hpp src/molecular_moves.hpp src/insertion_v20.hpp
+HEADERS = src/edd.h src/fermion_bits.hpp src/molecular_moves.hpp src/insertion_v20.hpp src/closed_observable.hpp
 
 all: src/bpmr_gen
 
@@ -13,6 +13,7 @@ inputs:
 # comparison with exact diagonalization (needs NumPy)
 test: src/bpmr_gen
 	python3 tests/test_exact.py
+	python3 tests/test_sectors.py
 
 # unit tests of the divided differences and of the molecular updates (kernel_test.py needs mpmath)
 test-units:

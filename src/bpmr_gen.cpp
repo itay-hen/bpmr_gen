@@ -350,6 +350,29 @@ struct Model {
         }
         for (int t = 0; t < M; t++) { double a = std::max(anorm[t], anorm[labels[t].inv]); anorm[t] = anorm[labels[t].inv] = a; }
     }
+    // Do flips and exchanges of single modes connect every state of the sector? Sufficient condition:
+    // all components are fermions, the conserved quantities are linear in the occupations, and the
+    // distinct nonzero vectors of coefficients (one entry per quantity, plus 1 at fixed fermion number)
+    // are linearly independent. The number of fermions among the modes sharing a vector is then fixed.
+    bool root_moves_cover_sector() const {
+        const size_t K = cons.size() + canonical;
+        vector<vector<double>> v(nc, vector<double>(K, 0));
+        for (int c = 0; c < nc; c++) { if (comps[c].kind != 'F') return false; if (canonical) v[c][K-1] = 1; }
+        for (size_t o = 0; o < cons.size(); o++) for (auto& s : cons[o]) {
+            if (s.ops.size() != 1 || s.ops[0].op != NF) return false;
+            v[s.ops[0].c][o] += s.coef.real();
+        }
+        std::set<vector<double>> distinct(v.begin(), v.end()); distinct.erase(vector<double>(K, 0));
+        vector<vector<double>> a(distinct.begin(), distinct.end()); size_t rank = 0;
+        for (size_t k = 0; k < K && rank < a.size(); k++) {
+            size_t p = rank; for (size_t i = rank; i < a.size(); i++) if (std::fabs(a[i][k]) > std::fabs(a[p][k])) p = i;
+            if (std::fabs(a[p][k]) < 1e-9) continue;
+            std::swap(a[p], a[rank]);
+            for (size_t i = rank + 1; i < a.size(); i++) { double f = a[i][k] / a[rank][k]; for (size_t j = k; j < K; j++) a[i][j] -= f * a[rank][j]; }
+            rank++;
+        }
+        return rank == a.size();
+    }
     int nferm(const int* z) const { int n = 0; for (int c = 0; c < nc; c++) if (comps[c].kind == 'F') n += z[c]; return n; }
     bool in_domain(const int* z) const {
         for (int c = 0; c < nc; c++) if (comps[c].kind == 'B' && (z[c] < 0 || z[c] > comps[c].nmax)) return false;
@@ -396,6 +419,7 @@ struct Sampler {
         En.swap(e.En); st.swap(e.states); hlb.swap(e.hlb); hlr.swap(e.hlr); hph.swap(e.hph); hhole.swap(e.hhole);
     }
     bool use_sub = false, use_nonlocal = false, use_worm = false; double mu = 1.0, kappa = 1.0, log_lambda = 0;
+    bool use_root_exchange = false, use_root_flip = false;        // root moves under constraints (generic mode)
     bool use_reroot = false, use_rev = false, use_exch = false;   // individual nonlocal moves
     bool use_sep = false, use_rot = false;                         // separated pairs, open-word rotation
     // targeted loop insertion/removal: closed segments drawn from the orderings of the templates,
@@ -689,6 +713,17 @@ struct Sampler {
         r2[c] = m.norm(c, r2[c] + d);
         if (!m.in_domain(&r2[0]) || !m.same_sector(&r2[0])) { stats["basis"].first++; return; }
         metro(r2, word, 0, "basis");
+    }
+    // Exchange the occupations of an occupied and an empty fermion mode in every state of the walk.
+    // Keeps the fermion number, whether or not the Hamiltonian connects the two root states. The
+    // numbers of occupied and empty modes do not change, so the proposal is symmetric.
+    void basis_exchange() {
+        vector<int> occ, emp;
+        for (int c = 0; c < nc; c++) if (m.comps[c].kind == 'F') (root[c] ? occ : emp).push_back(c);
+        if (occ.empty() || emp.empty()) return;
+        vector<int> r2 = root; r2[occ[Ri(occ.size())]] = 0; r2[emp[Ri(emp.size())]] = 1;
+        if (!m.same_sector(&r2[0])) { stats["basis_exch"].first++; return; }
+        metro(r2, word, 0, "basis_exch");
     }
     void basis_label() {                 // shift every state of the walk by a label displacement
         vector<int> r2 = root; m.apply(Ri(m.labels.size()), &r2[0]);
@@ -1014,6 +1049,8 @@ struct Sampler {
         vector<int> menu;
         if (!m.labels.empty()) menu = {8, 1, 2};                 // label moves need at least one off-diagonal label
         if (!m.canonical && m.cons.empty()) menu.push_back(0);   // single-component moves break most constraints
+        if (use_root_exchange) menu.push_back(15);               // fixed fermion number or conserved quantities
+        if (use_root_flip) menu.push_back(0);                    // single components allowed by the constraints
         if (m.molecular) {
             menu.push_back(13);
             if (!m.labels.empty()) menu.push_back(14);
@@ -1036,6 +1073,7 @@ struct Sampler {
             case 3: subcycle_move(); break; case 4: reroot_move(); break; case 5: reversal_move(); break;
             case 6: exchange_move(); break; case 7: if (m.molecular) molecular_worm(); else worm_move(); break; case 9: sep_pair_move(); break;
             case 11: loop_move(); break; case 12: bridge_move(); break;
+            case 15: basis_exchange(); break;
             case 13: spin_swap(); break; case 14: xor_bridge(); break;
         }
     }
@@ -1211,6 +1249,8 @@ inline double bin_error_factor(const double* x, int n) {
     return std::sqrt(2 * sum / c0 - 1);
 }
 
+#include "closed_observable.hpp"
+
 int main(int argc, char** argv) try {
     Model m; m.load(args(argc, argv, "--spec", "model.spec"));
     double beta = argd(argc, argv, "--beta", 1);
@@ -1248,6 +1288,11 @@ int main(int argc, char** argv) try {
     S.use_reroot = argd(argc, argv, "--reroot", mol || S.use_nonlocal) > 0;
     S.use_rev = argd(argc, argv, "--reversal", S.use_nonlocal) > 0;
     S.use_exch = argd(argc, argv, "--exchange", S.use_nonlocal) > 0;
+    const bool constrained = !mol && (m.canonical || !m.cons.empty());
+    if (constrained && argd(argc, argv, "--root_exchange", 1) > 0) {
+        bool other = false; for (auto& c : m.comps) other |= c.kind != 'F';
+        S.use_root_exchange = true; S.use_root_flip = other || !m.canonical;
+    }
     S.targeted_reversal = argd(argc, argv, "--targeted", 1) > 0;
     S.use_worm = argd(argc, argv, "--worm", mol) > 0 && !m.labels.empty();
     S.mu = argd(argc, argv, "--mu", 1.0);
@@ -1340,6 +1385,15 @@ int main(int argc, char** argv) try {
                            "are not reachable by pair moves; results refer to a restricted ensemble (use --sub 1)");
     if (S.use_bridge && !S.use_worm && !S.use_sub)
         warnings.push_back("bridge moves alone do not guarantee coverage of all closure relations");
+    if (constrained && !S.use_root_exchange)
+        warnings.push_back("root exchanges are off: the trace is restricted to the states that the transitions of the "
+                           "Hamiltonian connect to the initial state");
+    else if (constrained && !m.root_moves_cover_sector())
+        warnings.push_back("the states with the prescribed conserved quantities may not all be connected by flips and "
+                           "exchanges of single modes; compare runs with different initial states");
+    if (!S.use_worm && !m.labels.empty())
+        warnings.push_back("open walks are off: the closed updates need not reach every closed walk of this Hamiltonian, "
+                           "even if all fundamental cycles are included; compare with --worm 1");
     for (auto& w : warnings) printf("WARNING %s\n", w.c_str());
     Insertion insertion;
     const string inputO=args(argc,argv,"--insert","");
@@ -1348,6 +1402,13 @@ int main(int argc, char** argv) try {
             m.zero_rel!=0 || coupling!=1. || ladder)
             throw std::runtime_error("use --worm 1 and physical weights for --insert");
         insertion.load(inputO,m);
+    }
+    ClosedObservable closedobs;
+    const string closedO=args(argc,argv,"--closed_obs","");
+    if (!closedO.empty()) {
+        if (mol || m.frel!=0 || m.fabs_!=0 || m.zero_rel!=0 || coupling!=1. || ladder)
+            throw std::runtime_error("--closed_obs requires the general mode and physical weights");
+        closedobs.load(closedO,m);
     }
     // fixed number of steps per sweep, set during thermalization
     double qsum = 0; long qn = 0;
@@ -1395,6 +1456,7 @@ int main(int argc, char** argv) try {
             if (q > 0) Eest = S.En[0] - std::exp(S.ldd_without_first() - lf0);
             vector<double> v(NV, 0); v[0] = p; v[1] = Rc.imag(); v[2] = p * Eest; v[3] = p * q;
             for (int t : S.word) v[4 + m.labels[t].tag] += p;
+            if (!closedO.empty()) closedobs.visit(m,S,beta);
             // omega-weighted diagonal estimators: sum_k w_k O(z_k), w_k = -f[E, E_k] / (beta f[E]), all
             // observables in one directional-derivative pass (edd.h log_dd_dirs), (1 + NO) series
             // passes instead of q + 1 full divided differences
@@ -1432,6 +1494,7 @@ int main(int argc, char** argv) try {
         }
         // Preserve raw sums; all closed visits have equal weight.
         if (!inputO.empty()) insertion.report(b,per);
+        if (!closedO.empty()) closedobs.report(b,cnt,argd(argc,argv,"--rawbins",0)>0);
         closed_counts.push_back(cnt);
         if (argd(argc, argv, "--rawbins", 0) > 0) {
             printf("RAW_BIN %d %ld", b, cnt); for (double v : sum) printf(" %.17g", v); printf("\n");
@@ -1509,6 +1572,7 @@ int main(int argc, char** argv) try {
     for (int t = 0; t < T; t++) if (m.offtag[t]) pr("H_" + m.tags[t], 4 + t, -1.0 / beta);
     for (int o = 0; o < NO; o++) { pr(m.obs_names[o] + "_root", 4 + T + o, 1); pr(m.obs_names[o], 4 + T + NO + o, 1); }
     printf("\n");
+    if (!closedO.empty()) closedobs.result(bins);
     for (int o=0; o<NO; ++o) {
         if (argd(argc,argv,"--root_stats",0)>0)
             printf("ROOT_STATS %s changes %ld weighted_differences %ld supported %ld\n",
