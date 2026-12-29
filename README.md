@@ -85,6 +85,13 @@ Without open walks, the trace may be restricted to the states that the terms of 
 - `pairing`, `pairing_ring8`-`pairing_ring24`, `pairing_open16`, `pairing_open32`: rings and open chains with complex hopping and pair creation
 - `random2`, `random3`: random Hamiltonians with up to two- and three-body terms
 - `mixed3`, `mixed_random8`-`mixed_random12`: random Hamiltonians that do not conserve the particle number
+- `pip_3x4`-`pip_6x6`: spinless fermions on open two-dimensional clusters with p+ip pair creation, neighbor repulsion and a three-body term. The `.obs` files are for `--insert`: the real part of the result is the pairing amplitude on neighboring sites, and the imaginary part is the one-body density matrix element across the plaquette diagonals
+
+For example, on the 12-mode cluster:
+
+```bash
+./src/bpmr_gen --spec inputs/lattice_and_random/pip_3x4.spec --beta 0.5 --seed 1 --therm 200000 --sweeps 2000000 --worm 1 --sub 1 --loop 0 --mu 5e-3 --insert inputs/lattice_and_random/pip_3x4.obs
+```
 
 ## Origin and license
 
