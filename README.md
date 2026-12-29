@@ -93,6 +93,8 @@ For example, on the 12-mode cluster:
 ./src/bpmr_gen --spec inputs/lattice_and_random/pip_3x4.spec --beta 0.5 --seed 1 --therm 200000 --sweeps 2000000 --worm 1 --sub 1 --loop 0 --mu 5e-3 --insert inputs/lattice_and_random/pip_3x4.obs
 ```
 
+The result is given in the `INSERT_BIN` lines, one per bin: bin, sweeps, number of contributing walks, real and imaginary parts of the numerator, real and imaginary parts of the denominator. The average is the sum of the numerators over all bins divided by the sum of the denominators.
+
 ## Origin and license
 
 `src/bpmr_gen.cpp` is derived from the general sampler of [upmr-qmc](https://github.com/itay-hen/upmr-qmc), with which it shares the input format. MIT license, see `LICENSE`.
